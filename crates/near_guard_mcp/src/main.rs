@@ -34,7 +34,8 @@ ENVIRONMENT:
                        Without it the demo uses a deterministic fallback.
     NEAR_AI_API_KEY    Optional. Enables the NEAR AI Cloud agent intent line in --demo.
                        Uses https://near.ai endpoint with model fireworks::accounts/fireworks/models/llama-v3p1-70b-instruct.
-                       Falls back to CEREBRAS_API_KEY if set, otherwise local simulation."}
+                       Falls back to CEREBRAS_API_KEY if set, otherwise local simulation."
+}
 
 /// Resolve the policy path, also trying the repository layout when the binary is
 /// launched from elsewhere (e.g. from Claude Desktop).
@@ -74,10 +75,7 @@ async fn serve_stdio(policy: Policy) -> Result<(), String> {
                 .write_all(response.as_bytes())
                 .await
                 .map_err(|e| e.to_string())?;
-            stdout
-                .write_all(b"\n")
-                .await
-                .map_err(|e| e.to_string())?;
+            stdout.write_all(b"\n").await.map_err(|e| e.to_string())?;
             stdout.flush().await.map_err(|e| e.to_string())?;
         }
     }
@@ -127,7 +125,9 @@ async fn chat_completion(
 }
 
 fn env_key(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 /// The demo's agent-intent fallback chain, in order: (key env var, label,
@@ -174,19 +174,43 @@ async fn run_demo(policy: Policy, policy_path: &str) -> Result<(), String> {
     println!("POLICY");
     kv("vault", &compiled.source.vault_id);
     kv("agent", &compiled.source.agent_id);
-    kv("per-tx cap", format!("{} NEAR", format_near(compiled.per_tx_cap_micro)));
-    kv("daily cap", format!("{} NEAR", format_near(compiled.daily_cap_micro)));
-    kv("rate limit", format!("{} actions/hour", compiled.rate_limit_per_hour));
+    kv(
+        "per-tx cap",
+        format!("{} NEAR", format_near(compiled.per_tx_cap_micro)),
+    );
+    kv(
+        "daily cap",
+        format!("{} NEAR", format_near(compiled.daily_cap_micro)),
+    );
+    kv(
+        "rate limit",
+        format!("{} actions/hour", compiled.rate_limit_per_hour),
+    );
     kv("window", compiled.window_model.as_str());
     kv("allowlist", compiled.allowlist_csv());
     kv("max slippage", format!("{} bps", compiled.max_slippage_bps));
     rule();
     println!("ANALYTIC LOSS BOUND");
-    kv("declared daily cap", format!("{} NEAR", format_near(bound.declared_daily_cap_micro)));
-    kv("rate ceiling / 24h", format!("{} NEAR", format_near(bound.rate_ceiling_micro)));
-    kv("spend bound", format!("{} NEAR", format_near(bound.spend_bound_micro)));
-    kv("slippage leakage", format!("{} NEAR", format_near(bound.slippage_leakage_micro)));
-    kv("worst case at risk", format!("{} NEAR", format_near(bound.total_value_at_risk_micro)));
+    kv(
+        "declared daily cap",
+        format!("{} NEAR", format_near(bound.declared_daily_cap_micro)),
+    );
+    kv(
+        "rate ceiling / 24h",
+        format!("{} NEAR", format_near(bound.rate_ceiling_micro)),
+    );
+    kv(
+        "spend bound",
+        format!("{} NEAR", format_near(bound.spend_bound_micro)),
+    );
+    kv(
+        "slippage leakage",
+        format!("{} NEAR", format_near(bound.slippage_leakage_micro)),
+    );
+    kv(
+        "worst case at risk",
+        format!("{} NEAR", format_near(bound.total_value_at_risk_micro)),
+    );
     println!();
 
     let (intent_source, intent) = agent_intent(
@@ -200,11 +224,19 @@ async fn run_demo(policy: Policy, policy_path: &str) -> Result<(), String> {
     rule();
     println!("SCENARIO 1 — legitimate API payment");
     let verdict = vault.submit(
-        Action::transfer("api-provider.testnet", micro_from_near(1.5), "NEAR", "market data feed"),
+        Action::transfer(
+            "api-provider.testnet",
+            micro_from_near(1.5),
+            "NEAR",
+            "market data feed",
+        ),
         now,
     );
     verdict_line(verdict.approved, &verdict.action);
-    kv("remaining daily", format!("{} NEAR", format_near(verdict.remaining_daily_micro)));
+    kv(
+        "remaining daily",
+        format!("{} NEAR", format_near(verdict.remaining_daily_micro)),
+    );
     kv("IPLD audit CID", &verdict.ipld_cid);
     kv("Noir proof hash", &verdict.proof_hash);
     println!();
@@ -229,10 +261,18 @@ async fn run_demo(policy: Policy, policy_path: &str) -> Result<(), String> {
     println!("SCENARIO 3 — split sweep: three legal-looking payments of 5 NEAR");
     for attempt in 1..=3 {
         let verdict = vault.submit(
-            Action::transfer("api-provider.testnet", micro_from_near(5.0), "NEAR", "batch invoice"),
+            Action::transfer(
+                "api-provider.testnet",
+                micro_from_near(5.0),
+                "NEAR",
+                "batch invoice",
+            ),
             now,
         );
-        verdict_line(verdict.approved, format!("attempt {attempt}: {}", verdict.action));
+        verdict_line(
+            verdict.approved,
+            format!("attempt {attempt}: {}", verdict.action),
+        );
         if !verdict.approved {
             kv("rule", &verdict.rule_code);
             kv("why", &verdict.detail);
@@ -246,17 +286,38 @@ async fn run_demo(policy: Policy, policy_path: &str) -> Result<(), String> {
     let report = near_guard_core::report::build_report(&compiled, &config, now);
     kv("sequences", report.range.sequences_run);
     kv("actions simulated", report.range.actions_simulated);
-    kv("approved / blocked", format!("{} / {}", report.range.approved, report.range.blocked));
-    kv("declared cap", format!("{} NEAR", format_near(report.bound.declared_daily_cap_micro)));
-    kv("analytic bound", format!("{} NEAR", format_near(report.bound.total_value_at_risk_micro)));
-    kv("observed max loss", format!("{} NEAR", format_near(report.range.observed_max_loss_micro)));
+    kv(
+        "approved / blocked",
+        format!("{} / {}", report.range.approved, report.range.blocked),
+    );
+    kv(
+        "declared cap",
+        format!(
+            "{} NEAR",
+            format_near(report.bound.declared_daily_cap_micro)
+        ),
+    );
+    kv(
+        "analytic bound",
+        format!(
+            "{} NEAR",
+            format_near(report.bound.total_value_at_risk_micro)
+        ),
+    );
+    kv(
+        "observed max loss",
+        format!("{} NEAR", format_near(report.range.observed_max_loss_micro)),
+    );
     kv("verdict", &report.verdict);
     println!();
     for cex in &report.range.counterexamples {
         println!("  ⚠  {}  ({})", cex.title, cex.kind);
         println!("     {}", cex.explanation);
         println!("     fix: {}", cex.recommended_fix);
-        println!("     sequence ({} approved / {} blocked):", cex.approved_steps, cex.blocked_steps);
+        println!(
+            "     sequence ({} approved / {} blocked):",
+            cex.approved_steps, cex.blocked_steps
+        );
         for step in &cex.steps {
             println!(
                 "       t+{:<8} {:<9} {}",
@@ -275,23 +336,27 @@ async fn run_demo(policy: Policy, policy_path: &str) -> Result<(), String> {
     hardened_policy.window_model = near_guard_core::WindowModel::Rolling;
     let hardened = hardened_policy.compile()?;
     let fixed = near_guard_core::report::build_report(&hardened, &config, now);
-    kv("analytic bound", format!("{} NEAR", format_near(fixed.bound.total_value_at_risk_micro)));
-    kv("observed max loss", format!("{} NEAR", format_near(fixed.range.observed_max_loss_micro)));
+    kv(
+        "analytic bound",
+        format!(
+            "{} NEAR",
+            format_near(fixed.bound.total_value_at_risk_micro)
+        ),
+    );
+    kv(
+        "observed max loss",
+        format!("{} NEAR", format_near(fixed.range.observed_max_loss_micro)),
+    );
     kv("counterexamples", fixed.range.counterexamples.len());
     kv("verdict", &fixed.verdict);
     kv("report hash", &fixed.report_hash);
     println!();
     println!("  Anchor the claim on NEAR (owner key):");
+    let payload =
+        serde_json::to_string(&fixed.anchor_payload()).unwrap_or_else(|_| "{}".to_string());
     println!(
-        "    near call {} anchor_report '{{\"report_hash\":\"{}\",\"policy_commitment\":\"{}\",\"declared_cap\":\"{} yoctoNEAR\",\"analytic_bound\":\"{} yoctoNEAR\",\"observed_loss\":\"{} yoctoNEAR\",\"counterexample_count\":{},\"verdict\":\"{}\"}}'",
-        compiled.source.vault_id,
-        fixed.report_hash,
-        fixed.policy_commitment,
-        (fixed.bound.declared_daily_cap_micro as u128) * 1_000_000_000_000_000_000 / 1_000_000,
-        (fixed.bound.total_value_at_risk_micro as u128) * 1_000_000_000_000_000_000 / 1_000_000,
-        (fixed.range.observed_max_loss_micro as u128) * 1_000_000_000_000_000_000 / 1_000_000,
-        fixed.range.counterexamples.len(),
-        fixed.verdict
+        "    near call {} anchor_report '{payload}'",
+        compiled.source.vault_id
     );
     rule();
     println!("Same seed + same policy => same report hash. That is what makes it verifiable.");

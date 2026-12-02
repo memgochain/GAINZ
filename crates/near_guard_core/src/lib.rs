@@ -30,4 +30,4 @@ pub use cid::{audit_cid, cid_v1_dag_cbor, policy_commitment, sha256_hex};
 pub use engine::{evaluate, Action, Evaluation, GuardedVault, Rule, VaultState};
 pub use fuzz::{run_range, Counterexample, FuzzConfig, RangeResult};
 pub use policy::{CompiledPolicy, Policy, WindowModel};
-pub use report::RangeReport;
+pub use report::{AnchorPayload, RangeReport};

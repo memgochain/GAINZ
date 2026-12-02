@@ -80,7 +80,11 @@ impl GuardServer {
             .to_string();
 
         if method.is_empty() {
-            return Some(error_response(id, -32600, "Invalid Request: missing method"));
+            return Some(error_response(
+                id,
+                -32600,
+                "Invalid Request: missing method",
+            ));
         }
         if id.is_none() {
             // notifications/initialized, notifications/cancelled, ...: no reply.
@@ -189,16 +193,8 @@ impl GuardServer {
                 .get("amount_near")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            let asset = args
-                .get("asset")
-                .and_then(Value::as_str)
-                .unwrap_or("NEAR");
-            Action::transfer(
-                recipient,
-                micro_from_near(amount_near),
-                asset,
-                reason,
-            )
+            let asset = args.get("asset").and_then(Value::as_str).unwrap_or("NEAR");
+            Action::transfer(recipient, micro_from_near(amount_near), asset, reason)
         };
 
         let verdict = self.vault.submit(action, self.now());
@@ -266,7 +262,8 @@ impl GuardServer {
             steps_per_sequence: args
                 .get("steps_per_sequence")
                 .and_then(Value::as_u64)
-                .unwrap_or(defaults.steps_per_sequence as u64) as u32,
+                .unwrap_or(defaults.steps_per_sequence as u64)
+                as u32,
         };
         let report = near_guard_core::report::build_report(&self.vault.policy, &config, self.now());
         let payload = json!({
@@ -337,7 +334,7 @@ impl GuardServer {
             self.last_report = Some(report);
         }
         let report = self.last_report.as_ref().expect("report was just created");
-        let yocto = |micro: u128| micro.saturating_mul(1_000_000_000_000_000_000) / 1_000_000;
+        let yocto = near_guard_core::report::yocto_from_micro;
         json!({
             "contract": self.vault.policy.source.vault_id,
             "method": "anchor_report",

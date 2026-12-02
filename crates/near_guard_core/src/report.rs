@@ -116,6 +116,51 @@ pub fn build_report(
     }
 }
 
+/// `GuardVault` takes yoctoNEAR while the core works in micro-NEAR.
+/// 1 NEAR is 1e24 yocto or 1e6 micro, so one micro-NEAR is 1e18 yocto.
+pub fn yocto_from_micro(micro: u128) -> u128 {
+    micro.saturating_mul(1_000_000_000_000_000_000)
+}
+
+/// Arguments of `GuardVault::anchor_report` for one report.
+///
+/// Field names and order match the contract method, so the serialized payload can
+/// be handed to `near call` unchanged.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AnchorPayload {
+    pub report_hash: String,
+    pub policy_commitment: String,
+    pub declared_cap: String,
+    pub analytic_bound: String,
+    pub observed_loss: String,
+    pub counterexample_count: u32,
+    pub verdict: String,
+}
+
+impl RangeReport {
+    /// The owner-only `anchor_report` call that timestamps this report on NEAR.
+    pub fn anchor_payload(&self) -> AnchorPayload {
+        AnchorPayload {
+            report_hash: self.report_hash.clone(),
+            policy_commitment: self.policy_commitment.clone(),
+            declared_cap: format!(
+                "{} yoctoNEAR",
+                yocto_from_micro(self.bound.declared_daily_cap_micro)
+            ),
+            analytic_bound: format!(
+                "{} yoctoNEAR",
+                yocto_from_micro(self.bound.total_value_at_risk_micro)
+            ),
+            observed_loss: format!(
+                "{} yoctoNEAR",
+                yocto_from_micro(self.range.observed_max_loss_micro)
+            ),
+            counterexample_count: self.range.counterexamples.len() as u32,
+            verdict: self.verdict.clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +188,29 @@ mod tests {
         let b = build_report(&p, &FuzzConfig::default(), 999_999);
         assert_eq!(a.report_hash, b.report_hash);
         assert!(a.report_hash.starts_with("bafyrei"));
+    }
+
+    #[test]
+    fn anchor_payload_matches_the_contract_arguments() {
+        let report = build_report(&policy("calendar"), &FuzzConfig::default(), 1);
+        let payload = report.anchor_payload();
+        assert_eq!(payload.report_hash, report.report_hash);
+        assert_eq!(payload.report_hash, report.report_cid);
+        assert_eq!(payload.declared_cap, "10000000000000000000000000 yoctoNEAR");
+        assert!(payload.observed_loss.ends_with(" yoctoNEAR"));
+        assert_eq!(payload.verdict, report.verdict);
+        let json = serde_json::to_value(&payload).unwrap();
+        for key in [
+            "report_hash",
+            "policy_commitment",
+            "declared_cap",
+            "analytic_bound",
+            "observed_loss",
+            "counterexample_count",
+            "verdict",
+        ] {
+            assert!(json.get(key).is_some(), "anchor payload is missing {key}");
+        }
     }
 
     #[test]
