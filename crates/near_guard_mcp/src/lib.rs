@@ -334,19 +334,10 @@ impl GuardServer {
             self.last_report = Some(report);
         }
         let report = self.last_report.as_ref().expect("report was just created");
-        let yocto = near_guard_core::report::yocto_from_micro;
         json!({
             "contract": self.vault.policy.source.vault_id,
             "method": "anchor_report",
-            "args": {
-                "report_hash": report.report_hash,
-                "policy_commitment": report.policy_commitment,
-                "declared_cap": format!("{} yoctoNEAR", yocto(report.bound.declared_daily_cap_micro)),
-                "analytic_bound": format!("{} yoctoNEAR", yocto(report.bound.total_value_at_risk_micro)),
-                "observed_loss": format!("{} yoctoNEAR", yocto(report.range.observed_max_loss_micro)),
-                "counterexample_count": report.range.counterexamples.len(),
-                "verdict": report.verdict
-            },
+            "args": report.anchor_payload(),
             "note": "Owner-only call. Submit it with the owner key; the agent key cannot anchor reports."
         })
     }

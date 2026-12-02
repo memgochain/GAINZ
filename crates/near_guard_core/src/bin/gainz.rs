@@ -16,16 +16,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_POLICY: &str = "policy/policy.json";
 const RULE: &str = "────────────────────────────────────────────────────────────────────────";
-/// Enough of a counterexample to recognise the attack without reprinting a
-/// whole trace; the report file carries the rest.
-const MAX_STEPS_SHOWN: usize = 8;
 
 fn help() -> String {
     format!(
         "GAINZ — Guard AI NEAR ZK · loss-bound reports for NEAR agent wallets
 
 USAGE:
-    gainz report [--policy <path>] [--seed <n>] [--anchor]
+    gainz report [--policy <path>] [--seed <n>] [--anchor] [--require-zk]
 
 COMMANDS:
     report             Run the red-team range and print the loss-bound report
@@ -34,6 +31,7 @@ FLAGS:
     --policy <path>    Policy file to analyse (default: {DEFAULT_POLICY})
     --seed <n>         Range seed; the same seed reproduces the same report CID
     --anchor           Also print the report CID and the owner-only anchor_report payload
+    --require-zk       Refuse to report unless the policy enforces ZK proofs
     --help, -h         Show this help
     --version          Print the version
 
@@ -68,34 +66,34 @@ fn main() -> ExitCode {
 }
 
 fn dispatch(argv: &[String]) -> Result<(), Failure> {
-    match argv.first().map(String::as_str).unwrap_or("") {
-        "" | "--help" | "-h" | "help" => {
-            print!("{}", help());
-            Ok(())
-        }
-        "--version" => {
-            println!("gainz {}", env!("CARGO_PKG_VERSION"));
-            Ok(())
-        }
-        "report" => {
-            if argv[1..].iter().any(|arg| arg == "--help" || arg == "-h") {
-                print!("{}", help());
-                return Ok(());
-            }
-            let args = parse_report_args(&argv[1..]).map_err(Failure::Usage)?;
-            run_report(args).map_err(Failure::Failed)
-        }
-        other => Err(Failure::Usage(format!(
-            "unknown command: {other}\n\n{}",
-            help()
-        ))),
+    let command = argv.first().map(String::as_str).unwrap_or("");
+    if command.is_empty() || matches!(command, "--help" | "-h" | "help") {
+        print!("{}", help());
+        return Ok(());
     }
+    if command == "--version" {
+        println!("gainz {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if command != "report" {
+        return Err(Failure::Usage(format!(
+            "unknown command: {command}\n\n{}",
+            help()
+        )));
+    }
+    let rest = &argv[1..];
+    if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{}", help());
+        return Ok(());
+    }
+    run_report(parse_report_args(rest).map_err(Failure::Usage)?).map_err(Failure::Failed)
 }
 
 struct ReportArgs {
     policy: PathBuf,
     seed: u64,
     anchor: bool,
+    require_zk: bool,
 }
 
 fn parse_report_args(argv: &[String]) -> Result<ReportArgs, String> {
@@ -103,6 +101,7 @@ fn parse_report_args(argv: &[String]) -> Result<ReportArgs, String> {
         policy: PathBuf::from(DEFAULT_POLICY),
         seed: FuzzConfig::default().seed,
         anchor: false,
+        require_zk: false,
     };
     let mut i = 0;
     while i < argv.len() {
@@ -120,6 +119,7 @@ fn parse_report_args(argv: &[String]) -> Result<ReportArgs, String> {
                     .map_err(|_| format!("--seed must be an unsigned integer, got {value}"))?;
             }
             "--anchor" => args.anchor = true,
+            "--require-zk" => args.require_zk = true,
             other => return Err(format!("unknown argument: {other}\n\n{}", help())),
         }
         i += 1;
@@ -142,11 +142,17 @@ fn resolve_policy(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn run_report(mut args: ReportArgs) -> Result<(), String> {
-    args.policy = std::fs::canonicalize(resolve_policy(&args.policy)).unwrap_or(args.policy);
-    let text = std::fs::read_to_string(&args.policy)
-        .map_err(|e| format!("cannot read policy at {}: {e}", args.policy.display()))?;
+fn run_report(args: ReportArgs) -> Result<(), String> {
+    let path = resolve_policy(&args.policy);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read policy at {}: {e}", path.display()))?;
     let policy = Policy::compile_json(&text)?;
+    if args.require_zk && !policy.require_zk {
+        return Err(
+            "policy does not enforce ZK proofs (require_zk: false); refusing to report under --require-zk"
+                .into(),
+        );
+    }
     let config = FuzzConfig {
         seed: args.seed,
         ..FuzzConfig::default()
@@ -197,6 +203,14 @@ fn print_summary(args: &ReportArgs, policy: &CompiledPolicy, report: &RangeRepor
             policy.window_model.as_str(),
             policy.rate_limit_per_hour
         ),
+    );
+    row(
+        "zk",
+        if policy.require_zk {
+            "required · noir-policy-proof"
+        } else {
+            "not required"
+        },
     );
     row("per-tx cap", near(policy.per_tx_cap_micro));
     row("daily cap", near(policy.daily_cap_micro));
@@ -259,49 +273,25 @@ fn print_summary(args: &ReportArgs, policy: &CompiledPolicy, report: &RangeRepor
             println!("  ⚠ {}  [{}]", cex.title, cex.kind);
             println!("    {}", cex.explanation);
             println!("    fix: {}", cex.recommended_fix);
-            for step in cex.steps.iter().take(MAX_STEPS_SHOWN) {
-                println!(
-                    "    +{:>5}s  {:<8} {}",
-                    step.ts_ms.saturating_sub(cex.window_start_ms) / 1000,
-                    if step.approved { "approved" } else { "blocked" },
-                    step.action
-                );
-            }
-            if cex.steps.len() > MAX_STEPS_SHOWN {
-                println!(
-                    "    … {} more steps in the report",
-                    cex.steps.len() - MAX_STEPS_SHOWN
-                );
-            }
-            println!();
         }
     }
 
     heading("REPORT");
     row("report cid", &report.report_cid);
     row("schema", &report.schema);
-    row(
-        "generated",
-        format!("{} ms since epoch", report.generated_at_ms),
-    );
 
     heading("SCOPE");
     println!("  {DISCLAIMER}");
 }
 
 fn print_anchor(policy: &CompiledPolicy, report: &RangeReport) {
-    let payload = report.anchor_payload();
-    let args_json =
-        serde_json::to_string(&payload).expect("the anchor payload is made of plain strings");
+    let args_json = serde_json::to_string(&report.anchor_payload())
+        .expect("the anchor payload is made of plain strings");
 
     heading("ONCHAIN ANCHOR");
     row("contract", &policy.source.vault_id);
     row("owner key", &policy.source.owner_id);
     println!();
-    println!("  Payload for anchor_report:");
-    println!("  {args_json}");
-    println!();
-    println!("  Submit it:");
     println!(
         "  near call {} anchor_report '{args_json}' --accountId {}",
         policy.source.vault_id, policy.source.owner_id

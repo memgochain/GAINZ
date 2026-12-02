@@ -126,7 +126,7 @@ pub fn yocto_from_micro(micro: u128) -> u128 {
 ///
 /// Field names and order match the contract method, so the serialized payload can
 /// be handed to `near call` unchanged.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub struct AnchorPayload {
     pub report_hash: String,
     pub policy_commitment: String,

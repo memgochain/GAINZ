@@ -29,6 +29,17 @@ fn report(seed: &str, anchor: bool) -> String {
     String::from_utf8(out.stdout).expect("stdout should be utf-8")
 }
 
+/// The JSON between the shell quotes of the printed `near call` command.
+fn payload(stdout: &str) -> serde_json::Value {
+    let command = stdout
+        .lines()
+        .find(|line| line.contains("anchor_report"))
+        .expect("the anchor command should be printed");
+    let start = command.find('\'').expect("the payload is shell-quoted") + 1;
+    let end = command.rfind('\'').expect("the payload is shell-quoted");
+    serde_json::from_str(&command[start..end]).expect("the payload is JSON")
+}
+
 /// The CID printed on the `report cid` row.
 fn cid(stdout: &str) -> String {
     stdout
@@ -73,11 +84,7 @@ fn anchor_prints_the_cid_and_a_submittable_payload() {
     let stdout = report("42", true);
     assert_eq!(cid(&stdout), cid(&report("42", false)));
 
-    let payload = stdout
-        .lines()
-        .find(|line| line.trim_start().starts_with('{'))
-        .expect("the anchor payload should be printed as one JSON line");
-    let value: serde_json::Value = serde_json::from_str(payload).expect("payload is JSON");
+    let value = payload(&stdout);
 
     for key in [
         "report_hash",
@@ -98,8 +105,34 @@ fn anchor_prints_the_cid_and_a_submittable_payload() {
             "{key} must be a NearToken literal, got {amount}"
         );
     }
-    assert!(stdout.contains("anchor_report"));
     assert!(stdout.contains("near call"));
+}
+
+#[test]
+fn require_zk_refuses_a_policy_without_proofs() {
+    let enforced = gainz(&["report", "--policy", &policy(), "--require-zk"])
+        .output()
+        .expect("gainz runs");
+    assert_eq!(enforced.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&enforced.stdout).contains("noir-policy-proof"));
+
+    let path = std::env::temp_dir().join(format!("gainz-no-zk-{}.json", std::process::id()));
+    std::fs::write(
+        &path,
+        r#"{"owner_id":"owner.testnet","vault_id":"vault.testnet","agent_id":"agent.testnet",
+            "per_tx_cap":5.0,"daily_cap":10.0,"rate_limit_per_hour":4,"window_model":"calendar",
+            "allowlist":["api.testnet"],"allowed_assets":["NEAR"],"max_slippage_bps":100,
+            "require_zk":false}"#,
+    )
+    .expect("temp policy should be writable");
+
+    let refused = gainz(&["report", "--policy", path.to_str().unwrap(), "--require-zk"])
+        .output()
+        .expect("gainz runs");
+    std::fs::remove_file(&path).ok();
+
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("ZK proofs"));
 }
 
 #[test]
