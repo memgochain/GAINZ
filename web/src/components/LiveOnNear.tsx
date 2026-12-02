@@ -133,7 +133,14 @@ export default function LiveOnNear({ reportHash }: Props) {
                 return (
                   <div className="live-anchor" key={key}>
                     <span className="pill pill-bad">unread</span>
-                    <code>{short(meta.reportHash, 18, 8)}</code>
+                    <a
+                      href={`/api/report/${meta.reportHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open /api/report for this hash: the server rebuilds the report and answers 200 only if it hashes to the same CID"
+                    >
+                      <code>{short(meta.reportHash, 18, 8)}</code>
+                    </a>
                     <span className="live-sub">anchor not returned by get_report</span>
                   </div>
                 );
@@ -144,9 +151,16 @@ export default function LiveOnNear({ reportHash }: Props) {
                     {anchor.verdict}
                   </span>
                   <code>
-                    {short(anchor.reportHash, 18, 8)} · declared {anchor.declaredCapNear} · bound{" "}
-                    {anchor.analyticBoundNear} · observed {anchor.observedLossNear} NEAR ·{" "}
-                    {anchor.counterexamples} cex
+                    <a
+                      href={`/api/report/${anchor.reportHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open /api/report for this hash: the server rebuilds the report and answers 200 only if it hashes to the same CID"
+                    >
+                      {short(anchor.reportHash, 18, 8)}
+                    </a>{" "}
+                    · declared {anchor.declaredCapNear} · bound {anchor.analyticBoundNear} · observed{" "}
+                    {anchor.observedLossNear} NEAR · {anchor.counterexamples} cex
                   </code>
                   <a href={explorerTx(anchor.tx)} target="_blank" rel="noreferrer">
                     anchor tx ↗
