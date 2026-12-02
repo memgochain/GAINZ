@@ -7,6 +7,7 @@ import NearWallet from "@/components/NearWallet";
 import NetworkStatus from "@/components/NetworkStatus";
 import PolicyPanel from "@/components/PolicyPanel";
 import RangePanel from "@/components/RangePanel";
+import ShareOnX from "@/components/ShareOnX";
 import { NETWORK, explorerAccount } from "@/lib/network";
 import { DEFAULT_CONFIG, PRESETS, type PresetId } from "@/lib/presets";
 import type { Action, Decision, HistoryEntry, Policy, RangeReport } from "@/lib/types";
@@ -177,22 +178,30 @@ export default function Home() {
           <a className="chip chip-quiet" href="#live-on-near">
             live state
           </a>
+          <ShareOnX />
           <NearWallet />
           <NetworkStatus />
         </div>
       </header>
 
       <section className="hero">
+        <p className="hero-kicker">Loss-bound evidence for AI agent wallets on NEAR</p>
         <h1>
-          Your agent&apos;s spending policy is
+          Your agent's spending policy is
           <span className="hl"> not a loss bound.</span>
         </h1>
-        <p>
+        <p className="hero-lede">
           GAINZ attacks the policy an AI agent is allowed to follow, finds the sequence of legal
           actions that breaks it, and puts a number on the worst case. Enforcement lives in the
           onchain <code>GuardVault</code>; the evidence lives in a reproducible report you can anchor
           on NEAR.
         </p>
+        <div className="hero-tags">
+          <span>Built for NEAR</span>
+          <span>On-chain enforcement</span>
+          <span>ZK proofs</span>
+          <span>Loss-bound reports</span>
+        </div>
         <div className="hero-stats">
           <div>
             <strong>7</strong>
@@ -272,6 +281,7 @@ export default function Home() {
           </p>
         </article>
       </section>
+
 
       <footer className="footer">
         <p className="disclaimer">{report?.disclaimer}</p>
