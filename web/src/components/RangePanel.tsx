@@ -94,6 +94,12 @@ export default function RangePanel({ report, running }: Props) {
     (entry) => entry.reportHash === report.report_hash,
   );
 
+  // The endpoint rebuilds the report from a preset policy and the seed alone, so
+  // a seed the owner changed is the one thing the link has to carry along.
+  const verifyHref = `/api/report/${shown.report_hash}${
+    shown.range.config.seed === DEFAULT_CONFIG.seed ? "" : `?seed=${shown.range.config.seed}`
+  }`;
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(shown.report_hash);
@@ -241,6 +247,15 @@ export default function RangePanel({ report, running }: Props) {
           <button type="button" className="ghost" onClick={copy}>
             {copied ? "copied" : "copy"}
           </button>
+          <a
+            className="ghost"
+            href={verifyHref}
+            target="_blank"
+            rel="noreferrer"
+            title="Open /api/report for this hash: the server rebuilds the report and answers 200 only if it hashes to the same CID"
+          >
+            verify ↗
+          </a>
         </div>
 
         <button

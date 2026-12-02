@@ -575,7 +575,8 @@ input[type="range"] {
 
 button.primary,
 button.secondary,
-button.ghost {
+button.ghost,
+a.ghost {
   font-family: inherit;
   cursor: pointer;
   border-radius: 9px;
@@ -624,7 +625,8 @@ button.secondary:disabled {
   cursor: progress;
 }
 
-button.ghost {
+button.ghost,
+a.ghost {
   background: transparent;
   border: 1px solid var(--line);
   color: var(--muted);
@@ -632,7 +634,13 @@ button.ghost {
   padding: 3px 9px;
 }
 
-button.ghost:hover {
+a.ghost {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+button.ghost:hover,
+a.ghost:hover {
   color: var(--text);
   border-color: #2d3d4c;
 }
@@ -993,7 +1001,7 @@ button.ghost:hover {
 
 .hash-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
 }
