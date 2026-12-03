@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/near", () => ({
+  reportAnchor: vi.fn(async () => true),
+}));
 import { GET } from "./route";
 import { POST as postRange } from "../../range/route";
 import { ANCHORED_REPORTS } from "@/lib/network";

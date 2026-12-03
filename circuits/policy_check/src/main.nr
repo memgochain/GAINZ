@@ -1,68 +1,88 @@
 //! Private spending-policy proof.
 //!
-//! The agent proves, without revealing the limits, that:
-//!   * the policy it is following is the one the owner committed to,
-//!   * the amount is positive,
-//!   * `spent_today + tx_amount <= secret_daily_limit`,
-//!   * the recipient hash is well formed.
+//! Public inputs (order fixed by docs/ZK_PROOF_FORMAT.md):
+//!   policy_commitment: Field
+//!   recipient_hash: Field
+//!   tx_amount_micro: u128
+//!   spent_before_micro: u128
+//!   max_tx_amount_micro: u128
+//! Private inputs:
+//!   secret_daily_limit: u64 (micro-NEAR)
+//!   policy_salt: Field
 //!
-//! Public inputs are the policy commitment and a recipient hash (the storage
-//! vs. data location matches what `GuardVault` anchors onchain). The daily limit
-//! and the salt stay private.
-
-use std::hash::pedersen_hash;
+//! Circuit assertions:
+//!   1. pedersen_hash([secret_daily_limit, policy_salt]) == policy_commitment
+//!   2. tx_amount_micro > 0
+//!   3. spent_before_micro + tx_amount_micro <= secret_daily_limit
+//!   4. tx_amount_micro <= max_tx_amount_micro
+//!   5. recipient_hash != 0
 
 fn main(
-    tx_amount: u64,
-    spent_today: u64,
+    policy_commitment: pub Field,
+    recipient_hash: pub Field,
+    tx_amount_micro: pub u128,
+    spent_before_micro: pub u128,
+    max_tx_amount_micro: pub u128,
     secret_daily_limit: u64,
     policy_salt: Field,
-    public_policy_commitment: pub Field,
-    public_recipient_hash: pub Field,
 ) {
-    let computed_commitment = pedersen_hash([secret_daily_limit as Field, policy_salt]);
-    assert(computed_commitment == public_policy_commitment, "invalid policy commitment");
+    let computed_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    assert(computed_commitment == policy_commitment, "invalid policy commitment");
 
-    assert(tx_amount > 0, "transfer amount must be positive");
+    assert(tx_amount_micro > 0, "transfer amount must be positive");
 
-    let total_spent = spent_today + tx_amount;
-    assert(total_spent <= secret_daily_limit, "ZK policy violation: daily limit exceeded");
+    let total_spent = spent_before_micro + tx_amount_micro;
+    assert(total_spent <= secret_daily_limit as u128, "ZK policy violation: daily limit exceeded");
 
-    assert(public_recipient_hash != 0, "invalid recipient hash");
+    assert(tx_amount_micro <= max_tx_amount_micro, "amount exceeds the per-transaction cap");
+
+    assert(recipient_hash != 0, "invalid recipient hash");
 }
 
 #[test]
 fn accepts_spend_inside_the_limit() {
-    let limit: u64 = 100;
-    let salt: Field = 123456789;
-    let commitment = pedersen_hash([limit as Field, salt]);
-
-    main(25, 50, limit, salt, commitment, 999);
+    let secret_daily_limit: u64 = 10_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    main(policy_commitment, 1, 1_500_000, 0, 5_000_000, secret_daily_limit, policy_salt);
 }
 
 #[test(should_fail)]
 fn rejects_spend_over_the_limit() {
-    let limit: u64 = 100;
-    let salt: Field = 123456789;
-    let commitment = pedersen_hash([limit as Field, salt]);
-
-    main(75, 50, limit, salt, commitment, 999);
+    let secret_daily_limit: u64 = 1_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    main(policy_commitment, 1, 1_500_000, 0, 5_000_000, secret_daily_limit, policy_salt);
 }
 
 #[test(should_fail)]
 fn rejects_wrong_policy_commitment() {
-    let limit: u64 = 100;
-    let salt: Field = 123456789;
-    let commitment = pedersen_hash([limit as Field, salt + 1]);
-
-    main(10, 0, limit, salt, commitment, 999);
+    let secret_daily_limit: u64 = 10_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt + 1]);
+    main(policy_commitment, 1, 1_500_000, 0, 5_000_000, secret_daily_limit, policy_salt);
 }
 
 #[test(should_fail)]
 fn rejects_zero_amount() {
-    let limit: u64 = 100;
-    let salt: Field = 123456789;
-    let commitment = pedersen_hash([limit as Field, salt]);
+    let secret_daily_limit: u64 = 10_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    main(policy_commitment, 1, 0, 0, 5_000_000, secret_daily_limit, policy_salt);
+}
 
-    main(0, 0, limit, salt, commitment, 999);
+#[test(should_fail)]
+fn rejects_amount_over_per_tx_cap() {
+    let secret_daily_limit: u64 = 10_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    main(policy_commitment, 1, 6_000_000, 0, 5_000_000, secret_daily_limit, policy_salt);
+}
+
+#[test(should_fail)]
+fn rejects_zero_recipient_hash() {
+    let secret_daily_limit: u64 = 10_000_000;
+    let policy_salt: Field = 123456789;
+    let policy_commitment = std::hash::pedersen_hash([secret_daily_limit as Field, policy_salt]);
+    main(policy_commitment, 0, 1_500_000, 0, 5_000_000, secret_daily_limit, policy_salt);
 }

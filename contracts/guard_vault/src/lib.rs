@@ -9,7 +9,9 @@
 //! Enforced onchain, in this order:
 //!   1. caller is the registered agent,
 //!   2. recipient is allowlisted,
-//!   3. a non-empty Noir policy proof is attached and the audit CID is a CIDv1,
+//!   3. a non-empty Noir policy proof is attached (verified for real only with
+//!      the `zk-verifier` feature and a set verification key) and the audit
+//!      CID is a CIDv1,
 //!   4. amount is positive and within the per-transaction cap,
 //!   5. the spend fits the 24h window (rolling or calendar-day),
 //!   6. the IPLD audit CID and the ZK proof hash are recorded forever.
@@ -26,8 +28,8 @@
 pub mod math;
 
 pub use math::{
-    check_transfer, prune, remaining, window_total, within_window, Spend, TransferCheck, WindowModel,
-    DAY_IN_NS,
+    check_transfer, prune, remaining, window_total, within_window, Spend, TransferCheck,
+    WindowModel, DAY_IN_NS,
 };
 
 use near_sdk::store::{IterableMap, IterableSet};
@@ -60,6 +62,99 @@ pub struct ReportAnchor {
     pub anchored_by: AccountId,
 }
 
+/// Public inputs that the Noir policy proof must check, in the order fixed
+/// by `docs/ZK_PROOF_FORMAT.md`.
+#[near(serializers = [json, borsh])]
+#[derive(Clone)]
+pub struct ProofPublicInputs {
+    pub policy_commitment: String,
+    pub recipient_hash: String,
+    pub tx_amount_micro: u128,
+    pub spent_before_micro: u128,
+    pub max_tx_amount_micro: u128,
+}
+
+/// Convert the proof public inputs into the verifier's public input
+/// fields: one 32-byte field element per public input.
+#[cfg(feature = "zk-verifier")]
+fn verifier_public_inputs(public_inputs: &ProofPublicInputs) -> Option<Vec<[u8; 32]>> {
+    let mut pubs = Vec::with_capacity(5);
+    // policy_commitment and recipient_hash are 32-byte sha256 digests,
+    // hex-encoded.
+    for hex in [
+        &public_inputs.policy_commitment,
+        &public_inputs.recipient_hash,
+    ] {
+        let mut field = [0u8; 32];
+        let bytes = hex::decode(hex).ok()?;
+        if bytes.len() != 32 {
+            return None;
+        }
+        field.copy_from_slice(&bytes);
+        pubs.push(field);
+    }
+    // The micro amounts are u128 values, zero-extended to field elements.
+    for micro in [
+        public_inputs.tx_amount_micro,
+        public_inputs.spent_before_micro,
+        public_inputs.max_tx_amount_micro,
+    ] {
+        let mut field = [0u8; 32];
+        field[16..].copy_from_slice(&micro.to_be_bytes());
+        pubs.push(field);
+    }
+    Some(pubs)
+}
+
+/// Verify a Noir policy proof.
+///
+/// The caller has already enforced the non-empty proof check. Without a
+/// configured verification key this is a placeholder: any non-empty
+/// proof passes.
+pub fn verify_noir_proof(
+    proof: &[u8],
+    public_inputs: &ProofPublicInputs,
+    verification_key: &[u8],
+) -> bool {
+    if verification_key.is_empty() {
+        // No VK configured: keep the non-empty proof check as the only gate.
+        return true;
+    }
+    verify_noir_proof_with_verifier(proof, public_inputs, verification_key)
+}
+
+// Real verification, only compiled with the `zk-verifier` feature.
+#[cfg(feature = "zk-verifier")]
+fn verify_noir_proof_with_verifier(
+    proof: &[u8],
+    public_inputs: &ProofPublicInputs,
+    verification_key: &[u8],
+) -> bool {
+    use ultrahonk_no_std::ProofType;
+
+    let pubs = match verifier_public_inputs(public_inputs) {
+        Some(pubs) => pubs,
+        None => return false,
+    };
+    let proof = ProofType::ZK(Box::from(proof));
+    ultrahonk_no_std::verify::<()>(verification_key, &proof, &pubs).is_ok()
+}
+
+#[cfg(not(feature = "zk-verifier"))]
+fn verify_noir_proof_with_verifier(
+    _proof: &[u8],
+    _public_inputs: &ProofPublicInputs,
+    _verification_key: &[u8],
+) -> bool {
+    // Without the `zk-verifier` feature there is no verifier to call.
+    true
+}
+
+/// Convert yoctoNEAR to micro-NEAR (6 decimals).
+fn micro_units(value: NearToken) -> u128 {
+    value.as_yoctonear() / 1_000_000_000_000_000_000
+}
+
 /// Public snapshot of the vault configuration.
 #[near(serializers = [json, borsh])]
 #[derive(Clone)]
@@ -75,6 +170,7 @@ pub struct VaultConfig {
     pub policy_commitment: String,
     pub audit_log_count: u64,
     pub report_count: u64,
+    pub paused: bool,
 }
 
 #[near(contract_state)]
@@ -93,6 +189,8 @@ pub struct GuardVault {
     pub policy_commitment: String,
     pub reports: IterableMap<String, ReportAnchor>,
     pub report_count: u64,
+    pub paused: bool,
+    pub verification_key: Vec<u8>,
 }
 
 #[near]
@@ -113,7 +211,10 @@ impl GuardVault {
             daily_limit.as_yoctonear() >= max_tx_amount.as_yoctonear(),
             "daily_limit must be >= max_tx_amount"
         );
-        assert_ne!(owner_id, agent_id, "owner and agent must be different accounts");
+        assert_ne!(
+            owner_id, agent_id,
+            "owner and agent must be different accounts"
+        );
 
         Self {
             owner_id,
@@ -130,6 +231,8 @@ impl GuardVault {
             policy_commitment: String::new(),
             reports: IterableMap::new(b"r"),
             report_count: 0,
+            paused: false,
+            verification_key: Vec::new(),
         }
     }
 
@@ -147,13 +250,23 @@ impl GuardVault {
 
     pub fn set_limits(&mut self, max_tx_amount: NearToken, daily_limit: NearToken) {
         self.assert_owner();
-        assert!(max_tx_amount.as_yoctonear() > 0, "max_tx_amount must be > 0");
+        assert!(
+            max_tx_amount.as_yoctonear() > 0,
+            "max_tx_amount must be > 0"
+        );
         assert!(
             daily_limit.as_yoctonear() >= max_tx_amount.as_yoctonear(),
             "daily_limit must be >= max_tx_amount"
         );
         self.max_tx_amount = max_tx_amount;
         self.daily_limit = daily_limit;
+    }
+
+    /// Change the spend-window model. Owner only.
+    pub fn set_window_model(&mut self, window_model: WindowModel) {
+        self.assert_owner();
+        self.window_model = window_model;
+        env::log_str(&format!("WINDOW_MODEL_SET | model={:?}", self.window_model));
     }
 
     /// Publish the hash of the policy the owner believes is enforced.
@@ -165,6 +278,52 @@ impl GuardVault {
             "policy_commitment must be a 64 character sha256 hex digest"
         );
         self.policy_commitment = policy_commitment;
+    }
+
+    /// Pause all agent transfers. Owner only.
+    pub fn pause(&mut self) {
+        self.assert_owner();
+        self.paused = true;
+        env::log_str("VAULT_PAUSED");
+    }
+
+    /// Resume agent transfers. Owner only.
+    pub fn unpause(&mut self) {
+        self.assert_owner();
+        self.paused = false;
+        env::log_str("VAULT_UNPAUSED");
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Store the Noir/UltraHonk verification key. Owner only.
+    pub fn set_verification_key(&mut self, verification_key: Vec<u8>) {
+        self.assert_owner();
+        assert!(
+            !verification_key.is_empty(),
+            "verification key must not be empty"
+        );
+        self.verification_key = verification_key;
+    }
+
+    /// Emergency withdrawal of vault funds by the owner.
+    ///
+    /// Intended for incident response; the owner is trusted and this is the
+    /// only path that moves funds out of the vault outside an agent transfer.
+    pub fn emergency_withdraw(&mut self, recipient: AccountId, amount: NearToken) -> Promise {
+        self.assert_owner();
+        assert!(amount.as_yoctonear() > 0, "amount must be > 0");
+        assert!(
+            env::account_balance().as_yoctonear() >= amount.as_yoctonear(),
+            "insufficient vault balance for emergency withdrawal"
+        );
+        env::log_str(&format!(
+            "EMERGENCY_WITHDRAW | to={} | amount={}",
+            recipient, amount
+        ));
+        Promise::new(recipient).transfer(amount)
     }
 
     #[payable]
@@ -198,6 +357,11 @@ impl GuardVault {
             "Audit Failed: ipld_cid must be a CIDv1 (bafy...)"
         );
 
+        assert!(
+            !self.paused,
+            "Vault is paused: agent transfers are disabled"
+        );
+
         let now = env::block_timestamp();
         let spent_before = match check_transfer(
             &self.spends,
@@ -211,22 +375,33 @@ impl GuardVault {
             TransferCheck::NonPositive => {
                 env::panic_str("Policy Violation: amount must be positive")
             }
-            TransferCheck::OverPerTx => env::panic_str(
-                "Policy Violation: amount exceeds the per-transaction cap",
-            ),
+            TransferCheck::OverPerTx => {
+                env::panic_str("Policy Violation: amount exceeds the per-transaction cap")
+            }
             TransferCheck::OverWindow { spent_before } => env::panic_str(&format!(
                 "Policy Violation: daily spending limit exceeded ({} + {} > {})",
                 spent_before, amount, self.daily_limit
             )),
         };
 
+        // Build the proof public inputs, in the order fixed by
+        // docs/ZK_PROOF_FORMAT.md.
+        let public_inputs = ProofPublicInputs {
+            policy_commitment: self.policy_commitment.clone(),
+            recipient_hash: hex::encode(env::sha256(recipient.as_str().as_bytes())),
+            tx_amount_micro: micro_units(amount),
+            spent_before_micro: micro_units(spent_before),
+            max_tx_amount_micro: micro_units(self.max_tx_amount),
+        };
+        assert!(
+            verify_noir_proof(&zk_proof, &public_inputs, &self.verification_key),
+            "ZK Verification Failed: invalid Noir proof"
+        );
+
         let new_spent = spent_before.saturating_add(amount);
         let proof_hash = hex::encode(env::sha256(&zk_proof));
         prune(&mut self.spends, now, self.window_model);
-        self.spends.push(Spend {
-            ts_ns: now,
-            amount,
-        });
+        self.spends.push(Spend { ts_ns: now, amount });
 
         self.audit_logs.insert(
             self.log_count,
@@ -315,6 +490,7 @@ impl GuardVault {
             policy_commitment: self.policy_commitment.clone(),
             audit_log_count: self.log_count,
             report_count: self.report_count,
+            paused: self.paused,
         }
     }
 
@@ -361,5 +537,77 @@ impl GuardVault {
             self.owner_id,
             "Unauthorized: only the owner can do that"
         );
+    }
+}
+
+#[cfg(all(test, feature = "zk-verifier"))]
+mod real_verifier_tests {
+    use super::*;
+
+    // Public inputs of the policy_check circuit, in the order fixed by
+    // docs/ZK_PROOF_FORMAT.md. These match the witness used to generate
+    // the stored VK and proof (see contracts/guard_vault/testdata).
+    fn policy_check_inputs() -> ProofPublicInputs {
+        ProofPublicInputs {
+            policy_commitment: "1bc1c0fab0bf1c2a918d1ad1903bbb0bdcb29de09cfd44dfb8dc84fd3ddea2aa"
+                .to_string(),
+            recipient_hash: "13a245eebee933f85df8d387a5daefa8d4ab27ff31461b223ecf8d30c71cc7ae"
+                .to_string(),
+            tx_amount_micro: 1_500_000,
+            spent_before_micro: 0,
+            max_tx_amount_micro: 5_000_000,
+        }
+    }
+
+    #[test]
+    fn real_verifier_accepts_the_generated_proof() {
+        let vk = include_bytes!("../testdata/policy_check_vk.bin");
+        let proof = include_bytes!("../testdata/policy_check_proof.bin");
+        let inputs = policy_check_inputs();
+        assert!(verify_noir_proof(proof, &inputs, vk));
+    }
+
+    #[test]
+    fn real_verifier_rejects_a_tampered_proof() {
+        let vk = include_bytes!("../testdata/policy_check_vk.bin");
+        let mut proof = include_bytes!("../testdata/policy_check_proof.bin").to_vec();
+        let last = proof.len() - 1;
+        proof[last] ^= 0xff;
+        let inputs = policy_check_inputs();
+        assert!(!verify_noir_proof(&proof, &inputs, vk));
+    }
+
+    #[test]
+    fn real_verifier_rejects_wrong_public_inputs() {
+        let vk = include_bytes!("../testdata/policy_check_vk.bin");
+        let proof = include_bytes!("../testdata/policy_check_proof.bin");
+        let mut inputs = policy_check_inputs();
+        inputs.tx_amount_micro = 1_000_000;
+        assert!(!verify_noir_proof(proof, &inputs, vk));
+    }
+}
+
+#[cfg(all(test, feature = "zk-verifier"))]
+mod verification_key_storage_tests {
+    use super::*;
+    use near_sdk::test_utils::{accounts, VMContextBuilder};
+
+    #[test]
+    fn set_verification_key_stores_the_key() {
+        let owner = accounts(0);
+        near_sdk::testing_env!(VMContextBuilder::new()
+            .predecessor_account_id(owner.clone())
+            .build());
+        let agent = accounts(1);
+        let mut vault = GuardVault::new(
+            owner.clone(),
+            agent,
+            NearToken::from_near(5_000_000),
+            NearToken::from_near(10_000_000),
+            None,
+        );
+        let vk = include_bytes!("../testdata/policy_check_vk.bin").to_vec();
+        vault.set_verification_key(vk.clone());
+        assert_eq!(vault.verification_key, vk);
     }
 }

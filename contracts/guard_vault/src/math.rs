@@ -63,10 +63,14 @@ pub fn remaining(daily_limit: NearToken, spent: NearToken) -> NearToken {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TransferCheck {
     /// Allowed; carries the window spend before this transfer.
-    Ok { spent_before: NearToken },
+    Ok {
+        spent_before: NearToken,
+    },
     NonPositive,
     OverPerTx,
-    OverWindow { spent_before: NearToken },
+    OverWindow {
+        spent_before: NearToken,
+    },
 }
 
 /// The arithmetic half of `execute_agent_transfer`, in the same order the
@@ -128,9 +132,9 @@ mod tests {
     #[test]
     fn window_total_ignores_spends_outside_the_window() {
         let spends = vec![
-            spend_at(NOW - DAY_IN_NS, 7),          // exactly 24h old: expired
-            spend_at(NOW - DAY_IN_NS + 1, 3),      // one ns inside: counts
-            spend_at(NOW - 2 * DAY_IN_NS, 100),    // ancient
+            spend_at(NOW - DAY_IN_NS, 7),       // exactly 24h old: expired
+            spend_at(NOW - DAY_IN_NS + 1, 3),   // one ns inside: counts
+            spend_at(NOW - 2 * DAY_IN_NS, 100), // ancient
         ];
         assert_eq!(window_total(&spends, NOW, WindowModel::Rolling), near(3));
     }
@@ -157,8 +161,16 @@ mod tests {
     fn rolling_window_survives_midnight() {
         let day_start = 20_001 * DAY_IN_NS;
         let entry = day_start - 60_000_000_000; // 23:59 yesterday
-        assert!(within_window(entry, day_start + 60_000_000_000, WindowModel::Rolling));
-        assert!(!within_window(entry, day_start + 60_000_000_000, WindowModel::Calendar));
+        assert!(within_window(
+            entry,
+            day_start + 60_000_000_000,
+            WindowModel::Rolling
+        ));
+        assert!(!within_window(
+            entry,
+            day_start + 60_000_000_000,
+            WindowModel::Calendar
+        ));
     }
 
     #[test]
@@ -168,7 +180,10 @@ mod tests {
             spend_at(day_start - 1, 10), // last ns of yesterday
             spend_at(day_start, 4),      // first ns of today
         ];
-        assert_eq!(window_total(&spends, day_start + 60, WindowModel::Calendar), near(4));
+        assert_eq!(
+            window_total(&spends, day_start + 60, WindowModel::Calendar),
+            near(4)
+        );
     }
 
     // ---------------------------------------------------------------- pruning
@@ -194,7 +209,11 @@ mod tests {
             spend_at(day_start + 1, 4),  // today
             spend_at(day_start + 2, 6),  // today
         ];
-        prune(&mut spends, day_start + 60_000_000_000, WindowModel::Calendar);
+        prune(
+            &mut spends,
+            day_start + 60_000_000_000,
+            WindowModel::Calendar,
+        );
         assert_eq!(spends.len(), 2);
         assert_eq!(
             window_total(&spends, day_start + 60_000_000_000, WindowModel::Calendar),
@@ -241,7 +260,10 @@ mod tests {
 
         // Two days later both models have forgotten it and the budget is back.
         let later = NOW + 2 * DAY_IN_NS;
-        assert_eq!(remaining(daily, window_total(&spends, later, model)), near(10));
+        assert_eq!(
+            remaining(daily, window_total(&spends, later, model)),
+            near(10)
+        );
         assert_eq!(
             remaining(daily, window_total(&spends, later, WindowModel::Calendar)),
             near(10)
@@ -255,7 +277,14 @@ mod tests {
         let (max_tx, daily, model) = limits();
         let empty: Vec<Spend> = Vec::new();
         assert_eq!(
-            check_transfer(&empty, NOW, model, max_tx, daily, NearToken::from_yoctonear(0)),
+            check_transfer(
+                &empty,
+                NOW,
+                model,
+                max_tx,
+                daily,
+                NearToken::from_yoctonear(0)
+            ),
             TransferCheck::NonPositive
         );
         assert_eq!(

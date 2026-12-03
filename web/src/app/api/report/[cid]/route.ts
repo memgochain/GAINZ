@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { DEFAULT_CONFIG, PRESETS } from "@/lib/presets";
 import { compilePolicy } from "@/lib/policy";
 import { buildReport } from "@/lib/report";
+import { reportAnchor } from "@/lib/near";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ cid:
   for (const [preset, { policy }] of Object.entries(PRESETS)) {
     const report = buildReport(compilePolicy(policy), { ...DEFAULT_CONFIG, seed }, Date.now());
     if (report.report_cid === cid) {
-      return NextResponse.json({ preset, seed, report }, { status: 200, headers: HIT });
+      const anchored = await reportAnchor(cid);
+      return NextResponse.json(
+        { preset, seed, report, anchored },
+        { status: 200, headers: anchored ? HIT : MISS },
+      );
     }
   }
 

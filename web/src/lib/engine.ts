@@ -1,5 +1,6 @@
 import { formatNear, microFromNear, MS_PER_DAY, MS_PER_HOUR } from "./amount";
 import { auditCid, proofHash } from "./cid";
+
 import { policyCommitment } from "./policy";
 import type { Action, CompiledPolicy, Decision, Rule, VaultState, WindowModel } from "./types";
 
@@ -112,8 +113,7 @@ function blocked({
   };
 }
 
-/**
- * Evaluate one action. Byte-for-byte the same rule order as
+/** Evaluate one action. Byte-for-byte the same rule order as
  * `near_guard_core::engine::evaluate`, which is why both implementations agree
  * on every fixture vector.
  */

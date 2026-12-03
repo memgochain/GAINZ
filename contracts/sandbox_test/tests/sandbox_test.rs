@@ -138,7 +138,10 @@ async fn guard_vault_enforces_policy_and_anchors_reports() -> Result<(), Box<dyn
         }))
         .transact()
         .await?;
-    assert!(second.is_success(), "2 + 5 = 7 NEAR is inside the 10 NEAR cap");
+    assert!(
+        second.is_success(),
+        "2 + 5 = 7 NEAR is inside the 10 NEAR cap"
+    );
 
     let third = agent
         .call(contract.id(), "execute_agent_transfer")
@@ -187,9 +190,17 @@ async fn guard_vault_enforces_policy_and_anchors_reports() -> Result<(), Box<dyn
         }))
         .transact()
         .await?;
-    assert!(anchor.is_success(), "owner must be able to anchor: {anchor:?}");
+    assert!(
+        anchor.is_success(),
+        "owner must be able to anchor: {anchor:?}"
+    );
 
-    let stored = view(&contract, "get_report", json!({ "report_hash": report_hash })).await;
+    let stored = view(
+        &contract,
+        "get_report",
+        json!({ "report_hash": report_hash }),
+    )
+    .await;
     assert_eq!(stored["verdict"], "bounded");
     assert_eq!(stored["counterexample_count"], 0);
     assert_eq!(stored["anchored_by"], owner.id().as_str());

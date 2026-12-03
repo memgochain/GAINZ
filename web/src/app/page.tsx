@@ -11,6 +11,7 @@ import ShareOnX from "@/components/ShareOnX";
 import { NETWORK, explorerAccount } from "@/lib/network";
 import { DEFAULT_CONFIG, PRESETS, type PresetId } from "@/lib/presets";
 import type { Action, Decision, HistoryEntry, Policy, RangeReport } from "@/lib/types";
+import IPFSStatusExplanation from "@/components/IPFSStatusExplanation";
 
 export default function Home() {
   const [preset, setPreset] = useState<PresetId>("weak");
@@ -282,6 +283,7 @@ export default function Home() {
         </article>
       </section>
 
+      <IPFSStatusExplanation />
 
       <footer className="footer">
         <p className="disclaimer">{report?.disclaimer}</p>

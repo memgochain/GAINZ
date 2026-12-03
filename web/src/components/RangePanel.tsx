@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import RangeChart from "@/components/RangeChart";
 import { formatNear } from "@/lib/amount";
 import { DEFAULT_CONFIG, PRESETS } from "@/lib/presets";
 import { ANCHORED_REPORTS, explorerTx } from "@/lib/network";
 import type { RangeReport } from "@/lib/types";
+
 
 interface Props {
   report: RangeReport | null;
@@ -64,8 +65,55 @@ export default function RangePanel({ report, running }: Props) {
   const [copied, setCopied] = useState(false);
   const [tamperedReport, setTamperedReport] = useState<RangeReport | null>(null);
   const [tamperFailed, setTamperFailed] = useState(false);
+  const [onChainAnchored, setOnChainAnchored] = useState<boolean | null>(null);
+  const [checkingAnchor, setCheckingAnchor] = useState(false);
 
-  if (!report) {
+  // Every hook runs before any early return so the hook order stays stable
+  // when `report` flips back to null between runs.
+  const shown = tamperedReport ?? report;
+
+  useEffect(() => {
+    setTamperedReport(null);
+    setTamperFailed(false);
+  }, [report]);
+
+  // End-to-end check: rebuild the report through /api/report and read its
+  // on-chain anchor status from the deployed GuardVault.
+  useEffect(() => {
+    if (!shown) {
+      setOnChainAnchored(null);
+      setCheckingAnchor(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingAnchor(true);
+    setOnChainAnchored(null);
+    const seed = shown.range.config.seed;
+    const href = `/api/report/${shown.report_hash}${
+      seed === DEFAULT_CONFIG.seed ? "" : `?seed=${seed}`
+    }`;
+    fetch(href, { cache: "no-store" })
+      .then(async (response) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setOnChainAnchored(false);
+          return;
+        }
+        const body = (await response.json()) as { anchored?: boolean };
+        setOnChainAnchored(body.anchored === true);
+      })
+      .catch(() => {
+        if (!cancelled) setOnChainAnchored(false);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAnchor(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shown?.report_hash, shown?.range.config.seed]);
+
+  if (!shown) {
     return (
       <section className="panel panel-range" aria-label="Range">
         <header className="panel-head">
@@ -79,19 +127,11 @@ export default function RangePanel({ report, running }: Props) {
     );
   }
 
-  // After a tamper the panel shows the new report; the anchor lookup below
-  // then fails, which is exactly the evidence that the edit is visible.
-  const shown = tamperedReport ?? report;
   const breach = shown.range.observed_max_loss_micro > shown.declared_daily_cap_micro;
   const counterexample = shown.range.counterexamples[0];
+  // Used only for the on-chain transaction link; status comes from /api/report.
   const anchor = Object.values(ANCHORED_REPORTS).find(
     (entry) => entry.reportHash === shown.report_hash,
-  );
-  const mismatch = tamperedReport !== null && !anchor;
-  // The report the panel opened with is the one that was anchored; after a
-  // tamper its anchor is what the red line should link back to.
-  const originalAnchor = Object.values(ANCHORED_REPORTS).find(
-    (entry) => entry.reportHash === report.report_hash,
   );
 
   // The endpoint rebuilds the report from a preset policy and the seed alone, so
@@ -116,9 +156,6 @@ export default function RangePanel({ report, running }: Props) {
       const response = await fetch("/api/range", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        // A one-line policy edit (rolling window, 12 NEAR daily cap). The report
-        // the range produces is therefore not the anchored one, which is the
-        // whole point: the anchor is what makes the edit visible.
         body: JSON.stringify({
           policy: { ...PRESETS.hardened.policy, daily_cap: PRESETS.hardened.policy.daily_cap + 2 },
           config: DEFAULT_CONFIG,
@@ -258,6 +295,34 @@ export default function RangePanel({ report, running }: Props) {
           </a>
         </div>
 
+        <p
+          className={`anchor-hint ${
+            checkingAnchor || onChainAnchored === null
+              ? ""
+              : onChainAnchored
+                ? "anchor-ok"
+                : "anchor-bad"
+          }`}
+        >
+          {checkingAnchor
+            ? "Checking on-chain anchor…"
+            : onChainAnchored
+              ? (
+                <>
+                  End-to-end verified: this CID is anchored in GuardVault.
+                  {anchor ? (
+                    <>
+                      {" · "}
+                      <a href={explorerTx(anchor.tx)} target="_blank" rel="noreferrer">
+                        view the anchor transaction ↗
+                      </a>
+                    </>
+                  ) : null}
+                </>
+              )
+              : "End-to-end check: this CID is not anchored in GuardVault."}
+        </p>
+
         <button
           type="button"
           className="ghost"
@@ -266,36 +331,10 @@ export default function RangePanel({ report, running }: Props) {
           {tamperedReport ? "Restore original report" : "Tamper with the policy"}
         </button>
         {tamperFailed ? (
-          <p className="anchor-hint anchor-bad">Could not run the modified policy. Try again.</p>
-        ) : null}
-
-        {mismatch ? (
           <p className="anchor-hint anchor-bad">
-            <span className="dot dot-bad" aria-hidden /> Anchor mismatch: this edited policy hashes
-            to <code>{shown.report_hash}</code>, which is not the CID anchored on NEAR testnet. The
-            original anchor is{" "}
-            {originalAnchor ? (
-              <a href={explorerTx(originalAnchor.tx)} target="_blank" rel="noreferrer">
-                still on chain ↗
-              </a>
-            ) : (
-              <span>still on chain.</span>
-            )}
+            Could not run the modified policy. Try again.
           </p>
-        ) : anchor ? (
-          <p className="anchor-hint anchor-ok">
-            <span className="dot" aria-hidden /> Anchored on NEAR testnet ({anchor.verdict}) ·{" "}
-            <a href={explorerTx(anchor.tx)} target="_blank" rel="noreferrer">
-              view the anchor transaction ↗
-            </a>
-          </p>
-        ) : (
-          <p className="anchor-hint">
-            This CID is not anchored. Editing the policy or the seed changes it — that is how the
-            anchor catches a swapped report. Anchoring needs the owner key, which never ships to the
-            browser.
-          </p>
-        )}
+        ) : null}
 
         <div className="stat-chips">
           <span className="chip chip-quiet">{shown.range.sequences_run} sequences</span>

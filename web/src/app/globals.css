@@ -1146,6 +1146,47 @@ a.ghost:hover {
   color: var(--muted);
 }
 
+/* ------------------------------------------------------------- ipfs guide */
+
+.ipfs-guide {
+  margin-top: 18px;
+}
+
+.ipfs-guide .panel-head {
+  margin-bottom: 0;
+}
+
+.ipfs-guide-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ipfs-guide-body p,
+.ipfs-guide-body li {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.ipfs-guide-body ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.ipfs-guide-body code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--lime-dim);
+}
+
+.ipfs-guide .chip {
+  vertical-align: middle;
+}
+
 /* ---------------------------------------------------------------- footer */
 
 .footer {
@@ -1386,6 +1427,10 @@ a.ghost:hover {
 .chip-bad {
   color: var(--red);
   border-color: rgba(255, 107, 107, 0.35);
+}
+.chip-ok {
+  color: var(--lime);
+  border-color: rgba(168, 208, 74, 0.35);
 }
 @media (max-width: 720px) {
   .live-anchor {

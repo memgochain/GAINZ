@@ -271,3 +271,24 @@ export async function networkSnapshot(): Promise<NetworkSnapshot> {
   cachedSnapshot = { at: Date.now(), value };
   return value;
 }
+
+
+const ANCHOR_TTL_MS = 15_000;
+const anchorCache = new Map<string, { at: number; anchored: boolean }>();
+
+/** Read-only check: is this report CID anchored in the deployed GuardVault? */
+export async function reportAnchor(cid: string): Promise<boolean> {
+  const cached = anchorCache.get(cid);
+  if (cached && Date.now() - cached.at < ANCHOR_TTL_MS) return cached.anchored;
+  try {
+    const anchor = await viewCall<{ report_hash: string } | null>("get_report", {
+      report_hash: cid,
+    });
+    const anchored = !!anchor;
+    anchorCache.set(cid, { at: Date.now(), anchored });
+    return anchored;
+  } catch {
+    anchorCache.set(cid, { at: Date.now(), anchored: false });
+    return false;
+  }
+}
